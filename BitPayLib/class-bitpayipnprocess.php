@@ -198,6 +198,10 @@ class BitPayIpnProcess {
 			return;
 		}
 
+		if ( ! $this->should_process_completed_action( $order->get_status(), $wordpress_order_status ) ) {
+			return;
+		}
+
 		$new_status = $this->get_wc_order_statuses()[ $wordpress_order_status ] ?? null;
 		if ( ! $new_status ) {
 			$new_status             = 'Processing';
@@ -265,6 +269,10 @@ class BitPayIpnProcess {
 	private function process_failed( Invoice $bitpay_invoice, WC_Order $order ): void {
 		$this->validate_bitpay_status_in_available_statuses( $bitpay_invoice, array( 'invalid' ) );
 
+		if ( ! $this->can_downgrade_order( $order, $bitpay_invoice, 'has become invalid.' ) ) {
+			return;
+		}
+
 		$invoice_id = $bitpay_invoice->getId();
 		$order->add_order_note(
 			$this->get_start_order_note( $invoice_id )
@@ -275,6 +283,10 @@ class BitPayIpnProcess {
 
 	private function process_declined( Invoice $bitpay_invoice, WC_Order $order ): void {
 		$this->validate_bitpay_status_in_available_statuses( $bitpay_invoice, array( 'declined' ) );
+
+		if ( ! $this->can_downgrade_order( $order, $bitpay_invoice, 'has been declined.' ) ) {
+			return;
+		}
 
 		$invoice_id = $bitpay_invoice->getId();
 		$order->add_order_note( $this->get_start_order_note( $invoice_id ) . 'has been declined.' );
@@ -289,11 +301,7 @@ class BitPayIpnProcess {
 	private function process_abandoned( Invoice $bitpay_invoice, WC_Order $order ): void {
 		$this->validate_bitpay_status_in_available_statuses( $bitpay_invoice, array( 'expired' ) );
 
-		if ( ! $this->should_downgrade_order( $order ) ) {
-			$order->add_order_note(
-				$this->get_start_order_note( $bitpay_invoice->getId() )
-				. 'has expired. The order status has not been updated because the order is already paid.'
-			);
+		if ( ! $this->can_downgrade_order( $order, $bitpay_invoice, 'has expired.' ) ) {
 			return;
 		}
 
@@ -343,6 +351,10 @@ class BitPayIpnProcess {
 			return;
 		}
 
+		if ( ! $this->should_process_completed_action( $order->get_status(), $wordpress_order_status ) ) {
+			return;
+		}
+
 		$new_status = $this->get_wc_order_statuses()[ $wordpress_order_status ] ?? 'processing';
 		$order->update_status( $new_status, __( 'BitPay payment processing', 'woocommerce' ) );
 	}
@@ -359,7 +371,13 @@ class BitPayIpnProcess {
 			return true;
 		}
 
-		if ( 'pending' === $wordpress_order_status_from_settings || 'processing' === $wordpress_order_status_from_settings ) {
+		// Values saved in the settings carry the "wc-" prefix (e.g. "wc-processing").
+		$status_from_settings = (string) $wordpress_order_status_from_settings;
+		if ( str_starts_with( $status_from_settings, 'wc-' ) ) {
+			$status_from_settings = substr( $status_from_settings, 3 );
+		}
+
+		if ( 'pending' === $status_from_settings || 'processing' === $status_from_settings ) {
 			return false;
 		}
 
@@ -378,6 +396,57 @@ class BitPayIpnProcess {
 	 */
 	private function should_downgrade_order( WC_Order $order ): bool {
 		return ! $order->is_paid();
+	}
+
+	/**
+	 * Checks whether the invoice is the one currently linked to the order.
+	 *
+	 * An order can have more than one invoice. Only the latest one is saved as
+	 * the order transaction id. Orders created before that id was saved have it
+	 * empty, so they are treated as current.
+	 *
+	 * @param WC_Order $order WC order.
+	 * @param Invoice  $bitpay_invoice BitPay invoice.
+	 * @return bool
+	 */
+	private function is_current_invoice( WC_Order $order, Invoice $bitpay_invoice ): bool {
+		$current_invoice_id = (string) $order->get_transaction_id();
+		if ( '' === $current_invoice_id ) {
+			return true;
+		}
+
+		return $current_invoice_id === $bitpay_invoice->getId();
+	}
+
+	/**
+	 * Checks whether an event that lowers the order status may change the order.
+	 *
+	 * It may not when the invoice is not the current one for the order, or when
+	 * the order is already paid. In both cases an order note is added.
+	 *
+	 * @param WC_Order $order WC order.
+	 * @param Invoice  $bitpay_invoice BitPay invoice.
+	 * @param string   $event_note What happened to the invoice, e.g. "has been declined.".
+	 * @return bool
+	 */
+	private function can_downgrade_order( WC_Order $order, Invoice $bitpay_invoice, string $event_note ): bool {
+		$start_note = $this->get_start_order_note( $bitpay_invoice->getId() ) . $event_note;
+
+		if ( ! $this->is_current_invoice( $order, $bitpay_invoice ) ) {
+			$order->add_order_note(
+				$start_note . ' The order status has not been updated because this is not the current invoice for the order.'
+			);
+			return false;
+		}
+
+		if ( ! $this->should_downgrade_order( $order ) ) {
+			$order->add_order_note(
+				$start_note . ' The order status has not been updated because the order is already paid.'
+			);
+			return false;
+		}
+
+		return true;
 	}
 
 	private function should_process_refund(): bool {
