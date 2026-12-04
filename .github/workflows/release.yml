@@ -21,6 +21,9 @@ concurrency:
   group: release-${{ inputs.branch }}
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 jobs:
   release:
     name: Release ${{ inputs.version }}
