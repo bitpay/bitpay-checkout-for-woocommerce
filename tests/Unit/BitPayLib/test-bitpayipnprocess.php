@@ -818,6 +818,239 @@ class BitPayIpnProcessTest extends TestCase {
 	}
 
 	/**
+	 * A late "invalid" event must not move a paid order to failed.
+	 *
+	 * @test
+	 */
+	public function it_should_not_fail_an_already_paid_order(): void {
+		// given
+		$wc_order = $this->get_wc_order();
+		$wc_order->method( 'is_paid' )->willReturn( true );
+		$tested_class = $this->get_tested_class_for_ipn( 'invalid', 'bitpay_invalid_ipn_webhook.json', $wc_order, $request );
+
+		// then
+		$wc_order->expects( self::never() )->method( 'update_status' );
+		$wc_order
+			->expects( self::once() )
+			->method( 'add_order_note' )
+			->with(
+				'BitPay Invoice ID: <a target = "_blank" href = "//test.bitpay.com/dashboard/payments/someId">someId</a>'
+				. ' has become invalid. The order status has not been updated because the order is already paid.'
+			);
+
+		// when
+		$tested_class->execute( $request );
+	}
+
+	/**
+	 * A late "declined" event must not move a paid order to failed.
+	 *
+	 * @test
+	 */
+	public function it_should_not_decline_an_already_paid_order(): void {
+		// given
+		$wc_order = $this->get_wc_order();
+		$wc_order->method( 'is_paid' )->willReturn( true );
+		$tested_class = $this->get_tested_class_for_ipn( 'declined', 'bitpay_declined_ipn_webhook.json', $wc_order, $request );
+
+		// then
+		$wc_order->expects( self::never() )->method( 'update_status' );
+		$wc_order
+			->expects( self::once() )
+			->method( 'add_order_note' )
+			->with(
+				'BitPay Invoice ID: <a target = "_blank" href = "//test.bitpay.com/dashboard/payments/someId">someId</a>'
+				. ' has been declined. The order status has not been updated because the order is already paid.'
+			);
+
+		// when
+		$tested_class->execute( $request );
+	}
+
+	/**
+	 * An event from an older invoice must not lower the status of the order.
+	 *
+	 * @test
+	 */
+	public function it_should_not_decline_an_order_for_an_invoice_that_is_not_current(): void {
+		// given
+		$wc_order     = $this->get_wc_order( 'pending', 'newerInvoiceId' );
+		$tested_class = $this->get_tested_class_for_ipn( 'declined', 'bitpay_declined_ipn_webhook.json', $wc_order, $request );
+
+		// then
+		$wc_order->expects( self::never() )->method( 'update_status' );
+		$wc_order
+			->expects( self::once() )
+			->method( 'add_order_note' )
+			->with(
+				'BitPay Invoice ID: <a target = "_blank" href = "//test.bitpay.com/dashboard/payments/someId">someId</a>'
+				. ' has been declined. The order status has not been updated because this is not the current invoice for the order.'
+			);
+
+		// when
+		$tested_class->execute( $request );
+	}
+
+	/**
+	 * An "expired" event from an older invoice must not cancel the order.
+	 *
+	 * @test
+	 */
+	public function it_should_not_expire_an_order_for_an_invoice_that_is_not_current(): void {
+		// given
+		$wc_order     = $this->get_wc_order( 'pending', 'newerInvoiceId' );
+		$tested_class = $this->get_tested_class_for_ipn( 'expired', 'bitpay_expired_ipn_webhook.json', $wc_order, $request );
+
+		// then
+		$wc_order->expects( self::never() )->method( 'update_status' );
+		$wc_order
+			->expects( self::once() )
+			->method( 'add_order_note' )
+			->with(
+				'BitPay Invoice ID: <a target = "_blank" href = "//test.bitpay.com/dashboard/payments/someId">someId</a>'
+				. ' has expired. The order status has not been updated because this is not the current invoice for the order.'
+			);
+
+		// when
+		$tested_class->execute( $request );
+	}
+
+	/**
+	 * Orders created before the invoice id was saved on the order are still updated.
+	 *
+	 * @test
+	 */
+	public function it_should_decline_an_order_without_a_saved_invoice_id(): void {
+		// given
+		$wc_order     = $this->get_wc_order( 'pending', '' );
+		$tested_class = $this->get_tested_class_for_ipn( 'declined', 'bitpay_declined_ipn_webhook.json', $wc_order, $request );
+
+		// then
+		$wc_order->expects( self::once() )->method( 'update_status' )->with( 'failed' );
+
+		// when
+		$tested_class->execute( $request );
+	}
+
+	/**
+	 * A late "confirmed" event must not move a completed order back to processing.
+	 *
+	 * @test
+	 */
+	public function it_should_not_move_a_completed_order_back_on_a_late_confirmed_event(): void {
+		// given
+		$wc_order     = $this->get_wc_order( 'completed' );
+		$tested_class = $this->get_tested_class_for_ipn(
+			'confirmed',
+			'bitpay_confirmed_ipn_webhook.json',
+			$wc_order,
+			$request,
+			array( 'bitpay_checkout_order_process_confirmed_status' => 'wc-processing' )
+		);
+
+		// then
+		$wc_order->expects( self::never() )->method( 'update_status' );
+		$wc_order->expects( self::never() )->method( 'payment_complete' );
+
+		// when
+		$tested_class->execute( $request );
+	}
+
+	/**
+	 * A late "paid" event must not move a completed order back to processing.
+	 *
+	 * @test
+	 */
+	public function it_should_not_move_a_completed_order_back_on_a_late_paid_event(): void {
+		// given
+		$wc_order     = $this->get_wc_order( 'completed' );
+		$tested_class = $this->get_tested_class_for_ipn( 'paid', 'bitpay_paid_ipn_webhook.json', $wc_order, $request );
+
+		// then
+		$wc_order->expects( self::never() )->method( 'update_status' );
+
+		// when
+		$tested_class->execute( $request );
+	}
+
+	/**
+	 * A late "complete" event with "processing" in the settings must not move a
+	 * completed order back. The saved setting has the "wc-" prefix.
+	 *
+	 * @test
+	 */
+	public function it_should_not_move_a_completed_order_back_when_complete_is_mapped_to_processing(): void {
+		// given
+		$wc_order     = $this->get_wc_order( 'completed' );
+		$tested_class = $this->get_tested_class_for_ipn(
+			'complete',
+			'bitpay_completed_ipn_webhook.json',
+			$wc_order,
+			$request,
+			array( 'bitpay_checkout_order_process_complete_status' => 'wc-processing' )
+		);
+
+		// then
+		$wc_order->expects( self::never() )->method( 'update_status' );
+		$wc_order->expects( self::never() )->method( 'payment_complete' );
+
+		// when
+		$tested_class->execute( $request );
+	}
+
+	/**
+	 * Builds the class under test for a verified IPN of the given invoice status.
+	 *
+	 * @param string    $invoice_status BitPay invoice status returned by the API.
+	 * @param string    $webhook_file   JSON file in the json folder.
+	 * @param \WC_Order $wc_order       Order mock.
+	 * @param mixed     $request        Set to the request mock.
+	 * @param array     $options        Gateway options to override.
+	 * @return BitPayIpnProcess
+	 */
+	private function get_tested_class_for_ipn(
+		string $invoice_status,
+		string $webhook_file,
+		\WC_Order $wc_order,
+		&$request,
+		array $options = array()
+	): BitPayIpnProcess {
+		$wordpress_helper      = $this->get_wordpress_helper( $options );
+		$request               = $this->getMockBuilder( \WP_REST_Request::class )->getMock();
+		$transactions          = $this->get_checkout_transactions();
+		$bitpay_invoice        = $this->getMockBuilder( \BitPaySDK\Model\Invoice\Invoice::class )->getMock();
+		$bitpay_client         = $this->getMockBuilder( \BitPaySDK\Client::class )
+			->disableOriginalConstructor()
+			->getMock();
+		$bitpay_client_factory = $this->getMockBuilder( BitPayClientFactory::class )
+			->disableOriginalConstructor()->getMock();
+
+		$transactions->method( 'count_transaction_id' )->willReturn( 1 );
+		$bitpay_invoice->method( 'getStatus' )->willReturn( $invoice_status );
+		$bitpay_invoice->method( 'getId' )->willReturn( self::BITPAY_INVOICE_ID );
+		$bitpay_invoice->method( 'getPrice' )->willReturn( 100.00 );
+		$bitpay_invoice->method( 'getCurrency' )->willReturn( 'USD' );
+		$bitpay_invoice->method( 'getOrderId' )->willReturn( self::BITPAY_INVOICE_ID );
+		$request->method( 'get_body' )->willReturn( file_get_contents( __DIR__ . '/json/' . $webhook_file ) );
+		$request->method( 'get_header' )->with( 'x-signature' )->willReturn( 'x-signature-header-value' );
+		$bitpay_client_factory->method( 'create' )->willReturn( $bitpay_client );
+		$bitpay_client->method( 'getInvoice' )->willReturn( $bitpay_invoice );
+		$wordpress_helper->method( 'get_order' )->willReturn( $wc_order );
+
+		$webhook_verifier = $this->get_bitpay_webhook_verifier();
+		$webhook_verifier->method( 'verify' )->willReturn( true );
+
+		return $this->getTestedClass(
+			$wordpress_helper,
+			$bitpay_client_factory,
+			$transactions,
+			$this->get_bitpay_logger(),
+			$webhook_verifier,
+			$this->get_bitpay_payment_settings()
+		);
+	}
+
+	/**
 	 * @return (BitPayLogger|\PHPUnit\Framework\MockObject\MockObject)
 	 */
 	private function get_bitpay_logger() {
@@ -853,14 +1086,18 @@ class BitPayIpnProcessTest extends TestCase {
 	/**
 	 * @return \PHPUnit\Framework\MockObject\MockObject|(\WC_Order&\PHPUnit\Framework\MockObject\MockObject)
 	 */
-	private function get_wc_order(): \PHPUnit\Framework\MockObject\MockObject|\WC_Order {
+	private function get_wc_order(
+		string $status = 'pending',
+		string $transaction_id = self::BITPAY_INVOICE_ID
+	): \PHPUnit\Framework\MockObject\MockObject|\WC_Order {
 		$wc_order = $this->getMockBuilder( \WC_Order::class )->getMock();
+		$wc_order->method( 'get_transaction_id' )->willReturn( $transaction_id );
 		$wc_order->method( 'get_payment_method' )->willReturn( 'bitpay_checkout_gateway' );
 		$wc_order->method( 'get_id' )->willReturn( self::WC_ORDER_ID );
 		$wc_order->method( 'get_order_number' )->willReturn( self::BITPAY_INVOICE_ID );
 		$wc_order->method( 'get_total' )->willReturn( '100.00' );
 		$wc_order->method( 'get_currency' )->willReturn( 'USD' );
-		$wc_order->method( 'get_status' )->willReturn( 'pending' );
+		$wc_order->method( 'get_status' )->willReturn( $status );
 		$wc_order->method( 'update_status' )->willReturn( true );
 		$wc_order->method( 'payment_complete' )->willReturn( true );
 		$wc_order->method( 'add_order_note' )->willReturn( null );
@@ -872,11 +1109,14 @@ class BitPayIpnProcessTest extends TestCase {
 	/**
 	 * @return (BitPayWordpressHelper&\PHPUnit\Framework\MockObject\MockObject)
 	 */
-	private function get_wordpress_helper(): BitPayWordpressHelper|\PHPUnit\Framework\MockObject\MockObject {
+	private function get_wordpress_helper( array $options = array() ): BitPayWordpressHelper|\PHPUnit\Framework\MockObject\MockObject {
 		$helper = $this->getMockBuilder( BitPayWordpressHelper::class )->getMock();
 		$helper->method( 'get_bitpay_gateway_option' )
 			->willReturnCallback(
-				function ( $name ) {
+				function ( $name ) use ( $options ) {
+					if ( array_key_exists( $name, $options ) ) {
+						return $options[ $name ];
+					}
 					return match ( $name ) {
 						'bitpay_checkout_endpoint' => 'test',
 						'bitpay_checkout_order_process_complete_status', 'bitpay_checkout_order_process_confirmed_status' => 'wc-completed',
