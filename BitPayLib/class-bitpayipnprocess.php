@@ -148,7 +148,7 @@ class BitPayIpnProcess {
 				$this->process_abandoned( $bitpay_invoice, $order );
 				break;
 			case 'invoice_refundComplete':
-				$this->process_refunded( $bitpay_invoice, $order );
+				$this->process_refund_complete( $bitpay_invoice, $order );
 				break;
 		}
 
@@ -323,6 +323,28 @@ class BitPayIpnProcess {
 		}
 	}
 
+	/**
+	 * Handles the invoice_refundComplete event.
+	 *
+	 * A refund for an older invoice of the order (for example, an automatic
+	 * refund of an underpaid invoice that arrives after the customer paid the
+	 * order with a new invoice) must not mark the order as refunded.
+	 *
+	 * @param Invoice  $bitpay_invoice BitPay invoice.
+	 * @param WC_Order $order WC order.
+	 */
+	private function process_refund_complete( Invoice $bitpay_invoice, WC_Order $order ): void {
+		if ( ! $this->is_current_invoice( $order, $bitpay_invoice ) ) {
+			$order->add_order_note(
+				$this->get_start_order_note( $bitpay_invoice->getId() )
+				. 'has been refunded. The order status has not been updated because this is not the current invoice for the order.'
+			);
+			return;
+		}
+
+		$this->process_refunded( $bitpay_invoice, $order );
+	}
+
 	private function process_refunded( Invoice $bitpay_invoice, WC_Order $order ): void {
 		if ( ! $this->should_process_refund() ) {
 			$order->add_order_note(
@@ -450,7 +472,8 @@ class BitPayIpnProcess {
 	}
 
 	private function should_process_refund(): bool {
-		$should_process_refund_status = $this->get_wc_order_statuses()['bitpay_checkout_order_process_refund'] ?? '1';
+		$should_process_refund_status = $this->bitpay_wordpress_helper
+			->get_bitpay_gateway_option( 'bitpay_checkout_order_process_refund', '1' );
 		return '1' === $should_process_refund_status;
 	}
 
