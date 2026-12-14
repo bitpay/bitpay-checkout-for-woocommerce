@@ -112,6 +112,10 @@ You can contact our support team via the following form https://bitpay.com/reque
 13. BitPay merchant dashboard - detailed invoice view
 
 == Changelog ==
+# 7.1.7
+* Security fix: a late refund notification for an older invoice can no longer mark a paid order as refunded
+* The "BitPay Process Refund Status" setting is now respected. Before, refunds always updated the order, even when it was set to No
+
 # 7.1.6
 * Security fix: late or out-of-order BitPay notifications can no longer move a paid order back to an unpaid status
 

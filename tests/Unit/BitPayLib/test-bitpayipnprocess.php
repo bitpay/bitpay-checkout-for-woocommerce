@@ -999,6 +999,94 @@ class BitPayIpnProcessTest extends TestCase {
 	}
 
 	/**
+	 * A refund for an older invoice must not mark the order as refunded.
+	 *
+	 * @test
+	 */
+	public function it_should_not_refund_an_order_for_an_invoice_that_is_not_current(): void {
+		// given
+		$wc_order     = $this->get_wc_order( 'processing', 'newerInvoiceId' );
+		$tested_class = $this->get_tested_class_for_ipn( 'expired', 'bitpay_refunded_ipn_webhook.json', $wc_order, $request );
+
+		// then
+		$wc_order->expects( self::never() )->method( 'update_status' );
+		$wc_order
+			->expects( self::once() )
+			->method( 'add_order_note' )
+			->with(
+				'BitPay Invoice ID: <a target = "_blank" href = "//test.bitpay.com/dashboard/payments/someId">someId</a>'
+				. ' has been refunded. The order status has not been updated because this is not the current invoice for the order.'
+			);
+
+		// when
+		$tested_class->execute( $request );
+	}
+
+	/**
+	 * A refund for the current invoice still marks the order as refunded.
+	 *
+	 * @test
+	 */
+	public function it_should_refund_an_order_for_the_current_invoice(): void {
+		// given
+		$wc_order     = $this->get_wc_order( 'processing' );
+		$tested_class = $this->get_tested_class_for_ipn( 'complete', 'bitpay_refunded_ipn_webhook.json', $wc_order, $request );
+
+		// then
+		$wc_order->expects( self::once() )->method( 'update_status' )->with( 'refunded' );
+
+		// when
+		$tested_class->execute( $request );
+	}
+
+	/**
+	 * Orders created before the invoice id was saved on the order are still refunded.
+	 *
+	 * @test
+	 */
+	public function it_should_refund_an_order_without_a_saved_invoice_id(): void {
+		// given
+		$wc_order     = $this->get_wc_order( 'processing', '' );
+		$tested_class = $this->get_tested_class_for_ipn( 'complete', 'bitpay_refunded_ipn_webhook.json', $wc_order, $request );
+
+		// then
+		$wc_order->expects( self::once() )->method( 'update_status' )->with( 'refunded' );
+
+		// when
+		$tested_class->execute( $request );
+	}
+
+	/**
+	 * The "BitPay Process Refund Status" setting set to "No" must be respected.
+	 *
+	 * @test
+	 */
+	public function it_should_not_refund_an_order_when_the_refund_setting_is_off(): void {
+		// given
+		$wc_order     = $this->get_wc_order( 'processing' );
+		$tested_class = $this->get_tested_class_for_ipn(
+			'complete',
+			'bitpay_refunded_ipn_webhook.json',
+			$wc_order,
+			$request,
+			array( 'bitpay_checkout_order_process_refund' => '0' )
+		);
+
+		// then
+		$wc_order->expects( self::never() )->method( 'update_status' );
+		$wc_order
+			->expects( self::once() )
+			->method( 'add_order_note' )
+			->with(
+				'BitPay Invoice ID: <a target = "_blank" href = "//test.bitpay.com/dashboard/payments/someId">someId</a>'
+				. ' has changed to Refunded. The order status has not been updated due to your settings.'
+			);
+
+		// when
+		$tested_class->execute( $request );
+	}
+
+	/**
 	 * Builds the class under test for a verified IPN of the given invoice status.
 	 *
 	 * @param string    $invoice_status BitPay invoice status returned by the API.
@@ -1122,6 +1210,7 @@ class BitPayIpnProcessTest extends TestCase {
 						'bitpay_checkout_order_process_complete_status', 'bitpay_checkout_order_process_confirmed_status' => 'wc-completed',
 						'bitpay_checkout_order_process_paid_status' => 'wc-processing',
 						'bitpay_checkout_order_expired_status' => '1',
+						'bitpay_checkout_order_process_refund' => '1',
 						default => throw new RuntimeException( 'Wrong option' ),
 					};
 				}
