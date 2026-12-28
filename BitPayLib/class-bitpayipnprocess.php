@@ -377,7 +377,11 @@ class BitPayIpnProcess {
 			return;
 		}
 
-		$new_status = $this->get_wc_order_statuses()[ $wordpress_order_status ] ?? 'processing';
+		// update_status() needs the status key (e.g. "wc-processing"), not its label ("Processing").
+		// WooCommerce changes any status it does not know to "pending".
+		$new_status = array_key_exists( (string) $wordpress_order_status, $this->get_wc_order_statuses() )
+			? $wordpress_order_status
+			: 'processing';
 		$order->update_status( $new_status, __( 'BitPay payment processing', 'woocommerce' ) );
 	}
 

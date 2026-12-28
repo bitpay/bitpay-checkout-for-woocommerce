@@ -974,6 +974,39 @@ class BitPayIpnProcessTest extends TestCase {
 	}
 
 	/**
+	 * A "paid" event must send the status key from the settings to WooCommerce,
+	 * not its label. WooCommerce changes an unknown status to "pending".
+	 *
+	 * @test
+	 * @dataProvider paid_status_settings
+	 */
+	public function it_should_use_the_status_key_on_a_paid_event( string $setting, string $expected_status ): void {
+		// given
+		$wc_order     = $this->get_wc_order( 'pending' );
+		$tested_class = $this->get_tested_class_for_ipn(
+			'paid',
+			'bitpay_paid_ipn_webhook.json',
+			$wc_order,
+			$request,
+			array( 'bitpay_checkout_order_process_paid_status' => $setting )
+		);
+
+		// then
+		$wc_order->expects( self::once() )->method( 'update_status' )->with( $expected_status );
+
+		// when
+		$tested_class->execute( $request );
+	}
+
+	public function paid_status_settings(): array {
+		return array(
+			'default setting'             => array( 'wc-processing', 'wc-processing' ),
+			'label with more than a word' => array( 'wc-on-hold', 'wc-on-hold' ),
+			'unknown setting'             => array( 'wc-does-not-exist', 'processing' ),
+		);
+	}
+
+	/**
 	 * A late "complete" event with "processing" in the settings must not move a
 	 * completed order back. The saved setting has the "wc-" prefix.
 	 *
